@@ -18,9 +18,12 @@ while IFS= read -r rel; do
   dst="$out/$pkg/$rel.txt"
   [ -s "$dst" ] && continue
   mkdir -p "$(dirname "$dst")"
-  "$LEAN_BIN" --run "$here/lean/dump_tree.lean" "$root/$rel" 2>/dev/null | grep '^CMD ' > "$dst.tmp"
+  errf=$(mktemp)
+  "$LEAN_BIN" --run "$here/lean/dump_tree.lean" "$root/$rel" 2>"$errf" | grep '^CMD ' > "$dst.tmp"
+  rc=${PIPESTATUS[0]}
   if [ -s "$dst.tmp" ]; then mv "$dst.tmp" "$dst"; echo "OK   $rel"
-  else rm -f "$dst.tmp"; echo "FAIL $rel"; echo "$rel" >> "$out/$pkg.failures.txt"; fail=$((fail+1)); fi
+  else rm -f "$dst.tmp"; echo "FAIL $rel (lean exit=$rc)"; head -c 1500 "$errf" | sed 's/^/    | /'; echo "$rel" >> "$out/$pkg.failures.txt"; fail=$((fail+1)); fi
+  rm -f "$errf"
 done < "$list"
 echo "$pkg shard $idx/$cnt: failures=$fail"
 [ "$fail" -eq 0 ]
