@@ -6,7 +6,7 @@ on:
       shards:
         description: Number of shards for Mathlib
         required: true
-        default: "40"
+        default: "80"
       suffix:
         description: Optional release-tag suffix (needed to re-publish the same Mathlib version, e.g. rev2)
         required: false
