@@ -31,8 +31,10 @@ runs:
         git clone https://github.com/leanprover-community/mathlib4 mathlib
         cd mathlib && git checkout "$MATHLIB_SHA"
         lake exe cache get
-        # Cli is not covered by the Mathlib cache; without its .olean, imports of Cli.* fail and dump_tree emits broken trees
-        (cd .lake/packages/Cli && lake +"$(tr -d '[:space:]' < ../../../lean-toolchain)" build Cli)
+        # Build every dependency package completely; missing .olean files make imports fail and dump_tree emits broken trees
+        for d in .lake/packages/*/; do
+          (cd "$d" && lake +"$(tr -d '[:space:]' < ../../../lean-toolchain)" build)
+        done
     - name: Save cache
       if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
       uses: actions/cache/save@v6
