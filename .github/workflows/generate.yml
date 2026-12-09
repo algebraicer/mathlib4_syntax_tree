@@ -19,15 +19,37 @@ on:
 permissions:
   contents: read
 
-env:
-  MATHLIB_SHA: 0df444a360eaa60ab8c11dca51a86af692955474
-
 jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      sha: ${{ steps.r.outputs.sha }}
+      ver: ${{ steps.r.outputs.ver }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: r
+        name: Resolve Mathlib from lean-toolchain
+        run: |
+          set -euo pipefail
+          tc="$(tr -d '[:space:]' < lean-toolchain)"
+          ver="${tc##*:}"
+          case "$ver" in v[0-9]*) ;; *) echo "unexpected lean-toolchain: $tc" >&2; exit 1 ;; esac
+          refs="$(git ls-remote https://github.com/leanprover-community/mathlib4.git "refs/tags/$ver" "refs/tags/$ver^{}")"
+          sha="$(printf '%s\n' "$refs" | awk '/\^\{\}$/ {p=$1} !/\^\{\}$/ && NF {l=$1} END {print (p != "" ? p : l)}')"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Mathlib tag not found: $ver" >&2; exit 1
+          fi
+          mtc="$(curl -sSf "https://raw.githubusercontent.com/leanprover-community/mathlib4/$sha/lean-toolchain" | tr -d '[:space:]')"
+          if [ "$mtc" != "$tc" ]; then
+            echo "toolchain mismatch: repo=$tc mathlib@$sha=$mtc" >&2; exit 1
+          fi
+          echo "lean-toolchain: $tc"
+          echo "Mathlib tag $ver -> $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
       - id: m
         env:
           SHARDS: ${{ inputs.shards }}
@@ -44,6 +66,7 @@ jobs:
           PY
 
   setup:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -52,7 +75,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-mathlib
         with:
-          sha: ${{ env.MATHLIB_SHA }}
+          sha: ${{ needs.plan.outputs.sha }}
           save: "true"
 
   shard:
@@ -68,7 +91,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-mathlib
         with:
-          sha: ${{ env.MATHLIB_SHA }}
+          sha: ${{ needs.plan.outputs.sha }}
       - name: Dump trees
         env:
           PKG: ${{ matrix.package }}
@@ -88,10 +111,13 @@ jobs:
           path: out
 
   pack:
-    needs: shard
+    needs: [plan, shard]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      MATHLIB_SHA: ${{ needs.plan.outputs.sha }}
+      MATHLIB_VER: ${{ needs.plan.outputs.ver }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -134,4 +160,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.name.outputs.tag }}
           REPO: ${{ github.repository }}
-        run: gh release create "$TAG" rel/* --repo "$REPO" --title "$TAG" --notes "Ground truth syntax trees for Mathlib $MATHLIB_SHA"
+        run: gh release create "$TAG" rel/* --repo "$REPO" --title "$TAG" --notes "Ground truth syntax trees for Mathlib $MATHLIB_VER (commit $MATHLIB_SHA)"
