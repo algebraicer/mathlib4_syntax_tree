@@ -12,7 +12,8 @@ unsafe def dumpFile (path : String) : IO Unit := do
   let ictx := mkInputContext input path
   let (header, ps, msgs) ← parseHeader ictx
   enableInitializersExecution
-  initSearchPath (← findSysroot)
+  -- derive sysroot from the running lean binary (no PATH lookup of "lean")
+  initSearchPath (← getBuildDir)
   let (env, msgs) ← processHeader header {} msgs ictx (mainModule := `_kg)
   let cmdState := Command.mkState env msgs {}
   let s ← IO.processCommands ictx ps cmdState
