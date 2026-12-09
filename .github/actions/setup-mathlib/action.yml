@@ -32,9 +32,16 @@ runs:
         cd mathlib && git checkout "$MATHLIB_SHA"
         lake exe cache get
         # Build every dependency package completely; missing .olean files make imports fail and dump_tree emits broken trees
-        for d in .lake/packages/*/; do
-          (cd "$d" && lake +"$(tr -d '[:space:]' < ../../../lean-toolchain)" build)
-        done
+        tc="$(tr -d '[:space:]' < lean-toolchain)"
+        build_pkg() { p="$1"; shift; (cd ".lake/packages/$p" && lake +"$tc" build "$@"); }
+        build_pkg aesop Aesop AesopTest
+        build_pkg batteries Batteries BatteriesTest
+        build_pkg Cli Cli CliTest
+        build_pkg importGraph ImportGraph ImportGraphTest
+        build_pkg LeanSearchClient LeanSearchClient LeanSearchClientTest
+        build_pkg plausible Plausible PlausibleTest
+        build_pkg proofwidgets ProofWidgets ProofWidgets.Demos test
+        build_pkg Qq Qq QqTest
     - name: Save cache
       if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
       uses: actions/cache/save@v6
