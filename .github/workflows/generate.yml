@@ -101,7 +101,7 @@ jobs:
         env:
           SUFFIX: ${{ inputs.suffix }}
         run: |
-          if ! printf '%s' "$SUFFIX" | grep -Eq '^[A-Za-z0-9._-]*$'; then
+          if ! [[ "$SUFFIX" =~ ^[A-Za-z0-9._-]*$ ]]; then
             echo "suffix may contain only [A-Za-z0-9._-]" >&2; exit 1
           fi
           tc="$(curl -sSf "https://raw.githubusercontent.com/leanprover-community/mathlib4/$MATHLIB_SHA/lean-toolchain" | tr -d '[:space:]')"
