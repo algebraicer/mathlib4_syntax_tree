@@ -19,7 +19,7 @@ runs:
           ~/.elan
           mathlib
           !mathlib/.git
-        key: mathlib-v2-${{ runner.os }}-${{ inputs.sha }}
+        key: mathlib-${{ runner.os }}-${{ inputs.sha }}
     - name: Install elan and Mathlib (cache miss)
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
@@ -41,7 +41,7 @@ runs:
           ~/.elan
           mathlib
           !mathlib/.git
-        key: mathlib-v2-${{ runner.os }}-${{ inputs.sha }}
+        key: mathlib-${{ runner.os }}-${{ inputs.sha }}
     - name: Add elan to PATH
       shell: bash
       run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
