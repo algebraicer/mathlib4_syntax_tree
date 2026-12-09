@@ -1,4 +1,5 @@
 name: generate
+
 on:
   workflow_dispatch:
     inputs:
@@ -10,8 +11,17 @@ on:
         description: Release tag
         required: true
         default: truth-v0.1.0
+      publish:
+        description: Create the GitHub release (disable for a dry run)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
 env:
   MATHLIB_SHA: 0df444a360eaa60ab8c11dca51a86af692955474
+
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -19,15 +29,20 @@ jobs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
       - id: m
+        env:
+          SHARDS: ${{ inputs.shards }}
         run: |
           python3 - << 'PY' >> "$GITHUB_OUTPUT"
-          import json
-          n = int("${{ inputs.shards }}")
+          import json, os
+          n = int(os.environ["SHARDS"])
+          if n < 1:
+              raise SystemExit("shards must be >= 1")
           deps = ["aesop","batteries","Cli","importGraph","LeanSearchClient","plausible","proofwidgets","Qq"]
           inc = [{"package": p, "idx": 0, "cnt": 1} for p in deps]
           inc += [{"package": "Mathlib", "idx": i, "cnt": n} for i in range(n)]
           print("matrix=" + json.dumps({"include": inc}))
           PY
+
   shard:
     needs: plan
     runs-on: ubuntu-latest
@@ -37,6 +52,8 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Lean and Mathlib
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
@@ -46,18 +63,23 @@ jobs:
           cd mathlib && git checkout "$MATHLIB_SHA"
           lake exe cache get
       - name: Dump trees
+        env:
+          PKG: ${{ matrix.package }}
+          IDX: ${{ matrix.idx }}
+          CNT: ${{ matrix.cnt }}
         run: |
           export PATH="$HOME/.elan/bin:$PATH"
           export LEAN_MATHLIB="$PWD/mathlib"
-          cd mathlib && export LEAN_BIN="$(elan which lean)" && cd ..
-          if [ "${{ matrix.package }}" = Mathlib ]; then root="$LEAN_MATHLIB/Mathlib"; else root="$LEAN_MATHLIB/.lake/packages/${{ matrix.package }}"; fi
+          export LEAN_BIN="$(cd mathlib && elan which lean)"
+          if [ "$PKG" = Mathlib ]; then root="$LEAN_MATHLIB/Mathlib"; else root="$LEAN_MATHLIB/.lake/packages/$PKG"; fi
           ( cd "$root" && find . -name '*.lean' -not -path './.lake/*' | sed 's|^\./||' | sort ) > list.txt
-          bash scripts/make_truth.sh "${{ matrix.package }}" "$root" out list.txt ${{ matrix.idx }} ${{ matrix.cnt }}
+          bash scripts/make_truth.sh "$PKG" "$root" out list.txt "$IDX" "$CNT"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: truth-${{ matrix.package }}-${{ matrix.idx }}
           path: out
+
   pack:
     needs: shard
     runs-on: ubuntu-latest
@@ -78,7 +100,16 @@ jobs:
             echo "$p: $(find all/$p -name '*.txt' | wc -l) files"
           done
           ls -l rel
+      - name: Upload release files (dry run)
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: rel
       - name: Release
+        if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ inputs.tag }}" rel/* --repo "${{ github.repository }}" --title "${{ inputs.tag }}" --notes "Ground truth for Mathlib ${{ env.MATHLIB_SHA }}"
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: gh release create "$TAG" rel/* --repo "$REPO" --title "$TAG" --notes "Ground truth for Mathlib $MATHLIB_SHA"
