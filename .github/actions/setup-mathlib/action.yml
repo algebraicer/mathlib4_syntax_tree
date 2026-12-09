@@ -19,7 +19,7 @@ runs:
           ~/.elan
           mathlib
           !mathlib/.git
-        key: mathlib-${{ runner.os }}-${{ inputs.sha }}
+        key: mathlib-v2-${{ runner.os }}-${{ inputs.sha }}
     - name: Install elan and Mathlib (cache miss)
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
@@ -31,6 +31,8 @@ runs:
         git clone https://github.com/leanprover-community/mathlib4 mathlib
         cd mathlib && git checkout "$MATHLIB_SHA"
         lake exe cache get
+        # Cli is not covered by the Mathlib cache; without its .olean, imports of Cli.* fail and dump_tree emits broken trees
+        (cd .lake/packages/Cli && lake +"$(tr -d '[:space:]' < ../../../lean-toolchain)" build Cli)
     - name: Save cache
       if: steps.restore.outputs.cache-hit != 'true' && inputs.save == 'true'
       uses: actions/cache/save@v6
@@ -39,7 +41,7 @@ runs:
           ~/.elan
           mathlib
           !mathlib/.git
-        key: mathlib-${{ runner.os }}-${{ inputs.sha }}
+        key: mathlib-v2-${{ runner.os }}-${{ inputs.sha }}
     - name: Add elan to PATH
       shell: bash
       run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"

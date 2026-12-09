@@ -8,7 +8,13 @@ pkg=$1; root=$2; out=$3; list=$4; idx=${5:-0}; cnt=${6:-1}
 LEAN_BIN=${LEAN_BIN:-lean}
 here="$(cd "$(dirname "$0")/.." && pwd)"
 lp="$LEAN_MATHLIB/.lake/build/lib/lean"
-for d in "$LEAN_MATHLIB"/.lake/packages/*; do [ -d "$d/.lake/build/lib/lean" ] && lp="$lp:$d/.lake/build/lib/lean"; done
+for d in "$LEAN_MATHLIB"/.lake/packages/*; do
+  if [ -d "$d/.lake/build/lib/lean" ] && [ -n "$(find "$d/.lake/build/lib/lean" -name '*.olean' -print -quit)" ]; then
+    lp="$lp:$d/.lake/build/lib/lean"
+  else
+    echo "ERROR: no .olean for $(basename "$d"); imports would fail and produce broken trees" >&2; exit 1
+  fi
+done
 export LEAN_PATH="$lp"
 mkdir -p "$out/$pkg"
 fail=0; n=0
