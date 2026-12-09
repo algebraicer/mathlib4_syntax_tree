@@ -1,0 +1,84 @@
+name: generate
+on:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: Number of shards for Mathlib
+        required: true
+        default: "40"
+      tag:
+        description: Release tag
+        required: true
+        default: truth-v0.1.0
+env:
+  MATHLIB_SHA: 0df444a360eaa60ab8c11dca51a86af692955474
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          python3 - << 'PY' >> "$GITHUB_OUTPUT"
+          import json
+          n = int("${{ inputs.shards }}")
+          deps = ["aesop","batteries","Cli","importGraph","LeanSearchClient","plausible","proofwidgets","Qq"]
+          inc = [{"package": p, "idx": 0, "cnt": 1} for p in deps]
+          inc += [{"package": "Mathlib", "idx": i, "cnt": n} for i in range(n)]
+          print("matrix=" + json.dumps({"include": inc}))
+          PY
+  shard:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lean and Mathlib
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.elan/bin:$PATH"
+          git clone https://github.com/leanprover-community/mathlib4 mathlib
+          cd mathlib && git checkout "$MATHLIB_SHA"
+          lake exe cache get
+      - name: Dump trees
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH"
+          export LEAN_MATHLIB="$PWD/mathlib"
+          cd mathlib && export LEAN_BIN="$(elan which lean)" && cd ..
+          if [ "${{ matrix.package }}" = Mathlib ]; then root="$LEAN_MATHLIB/Mathlib"; else root="$LEAN_MATHLIB/.lake/packages/${{ matrix.package }}"; fi
+          ( cd "$root" && find . -name '*.lean' -not -path './.lake/*' | sed 's|^\./||' | sort ) > list.txt
+          bash scripts/make_truth.sh "${{ matrix.package }}" "$root" out list.txt ${{ matrix.idx }} ${{ matrix.cnt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: truth-${{ matrix.package }}-${{ matrix.idx }}
+          path: out
+  pack:
+    needs: shard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Pack
+        run: |
+          mkdir all
+          for d in parts/*; do cp -r "$d"/. all/; done
+          mkdir rel
+          for p in $(ls all | grep -v '\.txt$'); do
+            tar -C all --zstd -cf "rel/$p.tar.zst" "$p"
+            (cd rel && sha256sum "$p.tar.zst" > "$p.tar.zst.sha256")
+            echo "$p: $(find all/$p -name '*.txt' | wc -l) files"
+          done
+          ls -l rel
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ inputs.tag }}" rel/* --repo "${{ github.repository }}" --title "${{ inputs.tag }}" --notes "Ground truth for Mathlib ${{ env.MATHLIB_SHA }}"
