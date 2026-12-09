@@ -7,10 +7,10 @@ on:
         description: Number of shards for Mathlib
         required: true
         default: "40"
-      tag:
-        description: Release tag
-        required: true
-        default: truth-v0.1.0
+      suffix:
+        description: Optional release-tag suffix (needed to re-publish the same Mathlib version, e.g. rev2)
+        required: false
+        default: ""
       publish:
         description: Create the GitHub release (disable for a dry run)
         type: boolean
@@ -96,6 +96,21 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: parts
+      - name: Release name
+        id: name
+        env:
+          SUFFIX: ${{ inputs.suffix }}
+        run: |
+          if ! printf '%s' "$SUFFIX" | grep -Eq '^[A-Za-z0-9._-]*$'; then
+            echo "suffix may contain only [A-Za-z0-9._-]" >&2; exit 1
+          fi
+          tc="$(curl -sSf "https://raw.githubusercontent.com/leanprover-community/mathlib4/$MATHLIB_SHA/lean-toolchain" | tr -d '[:space:]')"
+          ver="${tc##*:}"
+          case "$ver" in v[0-9]*) ;; *) echo "unexpected lean-toolchain: $tc" >&2; exit 1 ;; esac
+          tag="mathlib-${ver}-${MATHLIB_SHA:0:10}-syntax-tree-truth"
+          if [ -n "$SUFFIX" ]; then tag="$tag-$SUFFIX"; fi
+          echo "release tag: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Pack
         run: |
           mkdir all
@@ -117,6 +132,6 @@ jobs:
         if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ steps.name.outputs.tag }}
           REPO: ${{ github.repository }}
-        run: gh release create "$TAG" rel/* --repo "$REPO" --title "$TAG" --notes "Ground truth for Mathlib $MATHLIB_SHA"
+        run: gh release create "$TAG" rel/* --repo "$REPO" --title "$TAG" --notes "Ground truth syntax trees for Mathlib $MATHLIB_SHA"
