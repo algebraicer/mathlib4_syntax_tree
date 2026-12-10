@@ -65,6 +65,22 @@ jobs:
           print("matrix=" + json.dumps({"include": inc}))
           PY
 
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build truth_dump and merge_evidence
+        run: cargo build --release --manifest-path truth/Cargo.toml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin
+          path: |
+            truth/target/release/truth_dump
+            truth/target/release/merge_evidence
+          if-no-files-found: error
+
   setup:
     needs: plan
     runs-on: ubuntu-latest
@@ -79,7 +95,7 @@ jobs:
           save: "true"
 
   shard:
-    needs: [plan, setup]
+    needs: [plan, setup, build]
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -92,6 +108,10 @@ jobs:
       - uses: ./.github/actions/setup-mathlib
         with:
           sha: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: bin
+          path: bin
       - name: Dump trees
         env:
           PKG: ${{ matrix.package }}
@@ -103,25 +123,43 @@ jobs:
           export LEAN_BIN="$(cd mathlib && elan which lean)"
           if [ "$PKG" = Mathlib ]; then root="$LEAN_MATHLIB/Mathlib"; else root="$LEAN_MATHLIB/.lake/packages/$PKG"; fi
           ( cd "$root" && find . -name '*.lean' -not -path './.lake/*' | sed 's|^\./||' | sort ) > list.txt
-          bash scripts/make_truth.sh "$PKG" "$root" out list.txt "$IDX" "$CNT"
+          chmod +x bin/truth_dump
+          mkdir -p evidence
+          bin/truth_dump "$PKG" "$root" out list.txt lean/dump_tree.lean "$IDX" "$CNT" --evidence "evidence/$PKG.$IDX.json"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: truth-${{ matrix.package }}-${{ matrix.idx }}
           path: out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: evidence-${{ matrix.package }}-${{ matrix.idx }}
+          path: evidence
 
   pack:
-    needs: [plan, shard]
+    needs: [plan, build, shard]
+    if: always() && needs.plan.result == 'success' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       MATHLIB_SHA: ${{ needs.plan.outputs.sha }}
       MATHLIB_VER: ${{ needs.plan.outputs.ver }}
+      MATRIX: ${{ needs.plan.outputs.matrix }}
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: truth-*
           path: parts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: evidence-*
+          path: evidence-parts
+      - uses: actions/download-artifact@v8
+        with:
+          name: bin
+          path: bin
       - name: Release name
         id: name
         env:
@@ -147,6 +185,11 @@ jobs:
             (cd rel && sha256sum "$p.tar.zst" > "$p.tar.zst.sha256")
             echo "$p: $(find all/$p -name '*.txt' | wc -l) files"
           done
+          chmod +x bin/merge_evidence
+          mkdir ev
+          bin/merge_evidence evidence-parts ev "$MATRIX"
+          (cd ev && tar --zstd -cf ../rel/evidence.tar.zst .)
+          (cd rel && sha256sum evidence.tar.zst > evidence.tar.zst.sha256)
           ls -l rel
       - name: Upload release files (dry run)
         if: ${{ !inputs.publish }}
